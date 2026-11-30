@@ -1,0 +1,19 @@
+{
+  "name": "sadguru-dairy-manager",
+  "version": "1.0.0",
+  "description": "Sadguru Dairy - Complete Milk Dairy Business Management System",
+  "scripts": {
+    "server": "node backend/server.js",
+    "client": "cd frontend && npm run dev",
+    "build": "cd frontend && npm run build"
+  },
+  "keywords": [
+    "dairy",
+    "milk-management",
+    "mern",
+    "excel-register",
+    "whatsapp-billing"
+  ],
+  "author": "",
+  "license": "ISC"
+}

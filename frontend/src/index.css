@@ -1,0 +1,142 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-800 antialiased font-sans min-h-screen;
+    font-family: 'Poppins', 'Noto Sans Devanagari', 'Mukta', system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Custom scrollbars for tables & digital excel grid */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Excel grid cell focus styling */
+.excel-cell:focus {
+  outline: 2px solid #2563eb;
+  background-color: #eff6ff;
+  z-index: 10;
+}
+
+/* ============================================================
+   MOBILE & TABLET RESPONSIVE HELPERS
+   Target breakpoints: 360, 375, 390, 414, 768, 1024, 1366px
+   ============================================================ */
+
+/* Prevent horizontal page overflow — only tables scroll */
+html, body {
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
+/* Touch-friendly minimum tap targets (44px per Apple HIG) */
+button, a[role="button"], input[type="button"], input[type="submit"], input[type="checkbox"], input[type="radio"] {
+  min-height: 36px;
+}
+
+/* Mobile modal — full width with safe margins */
+@media (max-width: 640px) {
+  /* Modals take full usable width on small screens */
+  .modal-mobile-full {
+    max-width: calc(100vw - 2rem) !important;
+    margin-left: 1rem !important;
+    margin-right: 1rem !important;
+  }
+
+  /* Tab bars wrap gracefully */
+  .tabs-wrap {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  /* Full-width buttons on mobile */
+  .btn-mobile-full {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* Compact header text */
+  .page-title-mobile {
+    font-size: 1.1rem;
+  }
+}
+
+/* Milk sheet table: prevent full-page overflow, keep scrollable inside its container */
+.milk-sheet-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+}
+
+/* Stat cards — stack on very small screens */
+@media (max-width: 480px) {
+  .stat-grid-mobile {
+    grid-template-columns: 1fr 1fr !important;
+    gap: 0.75rem !important;
+  }
+}
+
+/* Safe bottom padding for mobile nav */
+@media (max-width: 1024px) {
+  main {
+    padding-bottom: env(safe-area-inset-bottom, 1rem);
+  }
+}
+
+/* Sidebar transition smoother on iOS */
+.sidebar-transition {
+  -webkit-transform: translateX(-100%);
+  transform: translateX(-100%);
+  transition: transform 300ms cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform;
+}
+
+.sidebar-transition.open {
+  -webkit-transform: translateX(0);
+  transform: translateX(0);
+}
+
+/* Make Settings tab bar scrollable on very narrow screens */
+@media (max-width: 540px) {
+  .settings-tab-bar {
+    overflow-x: auto;
+    flex-wrap: nowrap !important;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .settings-tab-bar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Responsive table: hide less-important columns on mobile */
+@media (max-width: 640px) {
+  .hide-mobile {
+    display: none !important;
+  }
+  .show-mobile-only {
+    display: table-cell !important;
+  }
+}
+@media (min-width: 641px) {
+  .show-mobile-only {
+    display: none !important;
+  }
+}
