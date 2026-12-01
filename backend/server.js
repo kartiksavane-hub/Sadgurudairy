@@ -31,7 +31,32 @@ connectDB().then(() => {
 const app = express();
 
 // Middleware
-app.use(cors());
+const configuredOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+if (process.env.NODE_ENV !== 'production') {
+  configuredOrigins.push('http://localhost:5173', 'http://127.0.0.1:5173');
+}
+
+const allowedOrigins = [...new Set(configuredOrigins)];
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Allow requests without an Origin header (health checks, server-to-server, OAuth callbacks)
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/+$/, '');
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
+    credentials: true,
+    exposedHeaders: ['Content-Disposition'],
+  })
+);
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 

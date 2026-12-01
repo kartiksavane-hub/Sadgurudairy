@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../api/client';
+import api, { SERVER_URL } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
 import {
   QrCode,
@@ -50,13 +50,13 @@ const QRCodeManagement = () => {
         if (res.data.qr1) {
           setQr1(res.data.qr1);
           if (res.data.qr1.imageUrl) {
-            setPreview1(`http://localhost:5000${res.data.qr1.imageUrl}`);
+            setPreview1(`${SERVER_URL}${res.data.qr1.imageUrl}`);
           }
         }
         if (res.data.qr2) {
           setQr2(res.data.qr2);
           if (res.data.qr2.imageUrl) {
-            setPreview2(`http://localhost:5000${res.data.qr2.imageUrl}`);
+            setPreview2(`${SERVER_URL}${res.data.qr2.imageUrl}`);
           }
         }
       }
@@ -115,11 +115,11 @@ const QRCodeManagement = () => {
         });
         if (isSlot1) {
           setQr1(res.data.qr);
-          if (res.data.qr.imageUrl) setPreview1(`http://localhost:5000${res.data.qr.imageUrl}`);
+          if (res.data.qr.imageUrl) setPreview1(`${SERVER_URL}${res.data.qr.imageUrl}`);
           setFile1(null);
         } else {
           setQr2(res.data.qr);
-          if (res.data.qr.imageUrl) setPreview2(`http://localhost:5000${res.data.qr.imageUrl}`);
+          if (res.data.qr.imageUrl) setPreview2(`${SERVER_URL}${res.data.qr.imageUrl}`);
           setFile2(null);
         }
       }

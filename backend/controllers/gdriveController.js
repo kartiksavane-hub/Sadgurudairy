@@ -54,11 +54,19 @@ exports.oauthCallback = async (req, res) => {
       { upsert: true, new: true }
     );
 
-    // Redirect back to frontend settings page
-    res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/settings?gdrive=connected`);
+    // Redirect back to primary frontend settings page
+    const primaryFrontend = (process.env.FRONTEND_URL || 'http://localhost:5173')
+      .split(',')[0]
+      .trim()
+      .replace(/\/+$/, '');
+    res.redirect(`${primaryFrontend}/settings?gdrive=connected`);
   } catch (err) {
     console.error('OAuth callback error:', err.message);
-    res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/settings?gdrive=error&msg=${encodeURIComponent(err.message)}`);
+    const primaryFrontend = (process.env.FRONTEND_URL || 'http://localhost:5173')
+      .split(',')[0]
+      .trim()
+      .replace(/\/+$/, '');
+    res.redirect(`${primaryFrontend}/settings?gdrive=error&msg=${encodeURIComponent(err.message)}`);
   }
 };
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import api from '../api/client';
+import api, { SERVER_URL } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
 import DairyLogo from '../components/DairyLogo';
 import SheetAllocation from './SheetAllocation';
@@ -255,6 +255,31 @@ const Settings = () => {
       alert(err.response?.data?.message || 'शीट बॅकअप अयशस्वी झाला.');
     } finally {
       setGdriveActionLoading(false);
+    }
+  };
+
+  const handleDownloadSheetExcel = async (sheetId) => {
+    try {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth() + 1;
+      const res = await api.get(`/registers/${sheetId}/export`, {
+        params: { year, month },
+        responseType: 'blob',
+      });
+      const blob = new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `SADGURU_DAIRY_${sheetId.toUpperCase()}_${month}_${year}.xlsx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Excel डाऊनलोड करताना त्रुटी आली.');
     }
   };
 
@@ -1001,15 +1026,14 @@ const Settings = () => {
                         <span>ड्राइव्हवर बॅकअप घ्या</span>
                       </button>
 
-                      <a
-                        href={`http://localhost:5000/api/registers/${sheet.sheetId}/export?year=${now.getFullYear()}&month=${now.getMonth() + 1}`}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadSheetExcel(sheet.sheetId)}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>Excel डाऊनलोड</span>
-                      </a>
+                      </button>
                     </div>
                   </div>
                 );
@@ -1025,7 +1049,7 @@ const Settings = () => {
             <ol className="list-decimal pl-5 space-y-1 text-slate-700">
               <li>Google Cloud Console (console.cloud.google.com) वर जाऊन प्रकल्प तयार करा.</li>
               <li><strong>Google Drive API</strong> सक्षम (Enable) करा.</li>
-              <li>OAuth 2.0 Client ID तयार करा (Web Application) आणि Redirect URI म्हणून <code>http://localhost:5000/api/gdrive/oauth/callback</code> टाका.</li>
+              <li>OAuth 2.0 Client ID तयार करा (Web Application) आणि Redirect URI म्हणून <code>{`${SERVER_URL}/api/gdrive/oauth/callback`}</code> टाका.</li>
               <li>मिळालेले <code>GOOGLE_CLIENT_ID</code> आणि <code>GOOGLE_CLIENT_SECRET</code> बॅकएंडच्या <code>.env</code> फाईलमध्ये सेव्ह करा.</li>
               <li>वरील <strong>"Sadguru Dairy Google Drive कनेक्ट करा"</strong> बटणावर क्लिक करून सद्गुरू डेअरीच्या Gmail खात्यास परवानगी द्या.</li>
             </ol>
