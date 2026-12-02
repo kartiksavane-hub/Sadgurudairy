@@ -45,22 +45,6 @@ const Login = () => {
     }
   };
 
-  const autofillDemo = (type) => {
-    if (type === 'admin') {
-      setRole('admin');
-      setUsername('admin');
-      setPassword('admin123');
-    } else if (type === 'vicky') {
-      setRole('staff');
-      setUsername('vicky');
-      setPassword('vicky123');
-    } else if (type === 'naman') {
-      setRole('staff');
-      setUsername('naman');
-      setPassword('naman123');
-    }
-  };
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden">
       {/* Background glow effects */}
@@ -180,36 +164,6 @@ const Login = () => {
               )}
             </button>
           </form>
-
-          {/* Quick Demo Autofill Helper */}
-          <div className="mt-6 pt-5 border-t border-slate-200">
-            <p className="text-[11px] text-center font-medium text-slate-500 mb-2.5">
-              {lang === 'mr' ? 'खात्यासह त्वरित लॉगिन करा:' : 'Quick Sign-in:'}
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => autofillDemo('admin')}
-                className="py-1.5 px-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-md transition-colors text-center"
-              >
-                🔑 Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => autofillDemo('vicky')}
-                className="py-1.5 px-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-md transition-colors text-center"
-              >
-                👤 Vicky
-              </button>
-              <button
-                type="button"
-                onClick={() => autofillDemo('naman')}
-                className="py-1.5 px-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-md transition-colors text-center"
-              >
-                👤 Naman
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

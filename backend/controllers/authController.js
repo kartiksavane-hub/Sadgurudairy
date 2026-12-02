@@ -103,6 +103,13 @@ exports.updateProfile = async (req, res) => {
       }
 
       if (req.body.password) {
+        if (!req.body.currentPassword) {
+          return res.status(400).json({ success: false, message: 'Current password is required to change password' });
+        }
+        const matches = await admin.matchPassword(req.body.currentPassword);
+        if (!matches) {
+          return res.status(400).json({ success: false, message: 'Current password is incorrect' });
+        }
         admin.password = req.body.password;
       }
 
@@ -151,6 +158,64 @@ exports.loginStaff = async (req, res) => {
     }
 
     return res.status(401).json({ success: false, message: 'Invalid username or password' });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// Change Admin Password (requires current password verification)
+exports.changeAdminPassword = async (req, res) => {
+  try {
+    const { currentPassword, newPassword, confirmPassword } = req.body;
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'चालू पासवर्ड, नवीन पासवर्ड आणि कन्फर्म पासवर्ड आवश्यक आहेत (All password fields are required)',
+      });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'नवीन पासवर्ड किमान 6 अक्षरांचा असावा (New password must be at least 6 characters)',
+      });
+    }
+
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'नवीन पासवर्ड आणि कन्फर्म पासवर्ड जुळत नाहीत (New passwords do not match)',
+      });
+    }
+
+    if (newPassword === currentPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'नवीन पासवर्ड चालू पासवर्डपेक्षा वेगळा असावा (New password must differ from current password)',
+      });
+    }
+
+    const admin = await Admin.findById(req.user._id);
+    if (!admin) {
+      return res.status(404).json({ success: false, message: 'Admin account not found' });
+    }
+
+    const isMatch = await admin.matchPassword(currentPassword);
+    if (!isMatch) {
+      return res.status(400).json({
+        success: false,
+        message: 'चालू पासवर्ड चुकीचा आहे (Current password is incorrect)',
+      });
+    }
+
+    admin.password = newPassword;
+    await admin.save();
+
+    return res.json({
+      success: true,
+      message: 'प्रशासक पासवर्ड यशस्वीरीत्या बदलला गेला! (Admin password updated successfully)',
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }

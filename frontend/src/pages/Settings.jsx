@@ -32,6 +32,8 @@ import {
   Check,
   Layers,
   QrCode,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 const Settings = () => {
@@ -124,6 +126,16 @@ const Settings = () => {
     password: '',
     confirmPassword: '',
   });
+
+  // Admin password change state
+  const [adminPwdForm, setAdminPwdForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [adminPwdSaving, setAdminPwdSaving] = useState(false);
+  const [adminPwdFeedback, setAdminPwdFeedback] = useState({ text: '', type: '' });
+  const [showAdminPwds, setShowAdminPwds] = useState(false);
 
   const fetchSettings = async () => {
     try {
@@ -369,6 +381,46 @@ const Settings = () => {
       }
     } catch (err) {
       alert(err.response?.data?.message || 'पासवर्ड बदलताना त्रुटी आली');
+    }
+  };
+
+  // Change Admin Password
+  const handleChangeAdminPassword = async (e) => {
+    e.preventDefault();
+    setAdminPwdFeedback({ text: '', type: '' });
+
+    if (adminPwdForm.newPassword.length < 6) {
+      setAdminPwdFeedback({
+        text: 'नवीन पासवर्ड किमान 6 अक्षरांचा असावा (New password must be at least 6 characters).',
+        type: 'error',
+      });
+      return;
+    }
+    if (adminPwdForm.newPassword !== adminPwdForm.confirmPassword) {
+      setAdminPwdFeedback({
+        text: 'नवीन पासवर्ड आणि कन्फर्म पासवर्ड जुळत नाहीत (New passwords do not match).',
+        type: 'error',
+      });
+      return;
+    }
+
+    try {
+      setAdminPwdSaving(true);
+      const res = await api.put('/auth/admin/change-password', adminPwdForm);
+      if (res.data.success) {
+        setAdminPwdFeedback({
+          text: res.data.message || 'प्रशासक पासवर्ड यशस्वीरीत्या बदलला गेला!',
+          type: 'success',
+        });
+        setAdminPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      }
+    } catch (err) {
+      setAdminPwdFeedback({
+        text: err.response?.data?.message || 'प्रशासक पासवर्ड बदलताना त्रुटी आली.',
+        type: 'error',
+      });
+    } finally {
+      setAdminPwdSaving(false);
     }
   };
 
@@ -716,6 +768,100 @@ const Settings = () => {
       {/* TAB 2: Member & Login Management */}
       {activeTab === 'members' && (
         <div className="space-y-6">
+          {/* Admin Password Change Card */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
+              <div>
+                <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                  <Shield className="w-5 h-5 text-blue-600" />
+                  <span>प्रशासक लॉगिन पासवर्ड बदला (Change Admin Password)</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Admin खात्याची सुरक्षा वाढवण्यासाठी चालू पासवर्ड देऊन नवीन पासवर्ड सेट करा
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdminPwds((v) => !v)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 self-start sm:self-auto"
+              >
+                {showAdminPwds ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showAdminPwds ? 'पासवर्ड लपवा' : 'पासवर्ड पहा'}</span>
+              </button>
+            </div>
+
+            {adminPwdFeedback.text && (
+              <div
+                className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                  adminPwdFeedback.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
+                    : 'bg-rose-50 text-rose-800 border border-rose-300'
+                }`}
+              >
+                {adminPwdFeedback.type === 'success' ? (
+                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                )}
+                <span>{adminPwdFeedback.text}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleChangeAdminPassword} className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  चालू पासवर्ड (Current Password) *
+                </label>
+                <input
+                  type={showAdminPwds ? 'text' : 'password'}
+                  required
+                  value={adminPwdForm.currentPassword}
+                  onChange={(e) => setAdminPwdForm({ ...adminPwdForm, currentPassword: e.target.value })}
+                  placeholder="••••••••"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  नवीन पासवर्ड (New Password, min 6) *
+                </label>
+                <input
+                  type={showAdminPwds ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={adminPwdForm.newPassword}
+                  onChange={(e) => setAdminPwdForm({ ...adminPwdForm, newPassword: e.target.value })}
+                  placeholder="••••••••"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  नवीन पासवर्ड पुन्हा टाका (Confirm) *
+                </label>
+                <input
+                  type={showAdminPwds ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={adminPwdForm.confirmPassword}
+                  onChange={(e) => setAdminPwdForm({ ...adminPwdForm, confirmPassword: e.target.value })}
+                  placeholder="••••••••"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+              <div className="md:col-span-3 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={adminPwdSaving}
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition-all flex items-center gap-2 disabled:opacity-50"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>{adminPwdSaving ? 'बदलत आहे...' : 'Admin पासवर्ड बदला (Update Password)'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
               <div>

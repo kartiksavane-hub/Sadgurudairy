@@ -5,7 +5,7 @@ export const SERVER_URL = API_URL.replace(/\/api\/?$/, '');
 
 const api = axios.create({
   baseURL: API_URL,
-  timeout: 30000,
+  timeout: 65000,
 });
 
 // Request interceptor to add JWT token
