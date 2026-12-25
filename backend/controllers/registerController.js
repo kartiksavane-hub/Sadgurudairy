@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const RegisterRow = require('../models/RegisterRow');
 const MilkSheet = require('../models/MilkSheet');
 const Customer = require('../models/Customer');
@@ -19,6 +20,33 @@ const triggerDriveBackup = (registerType, year, month) => {
       console.warn(`[Drive] Auto-backup skipped/failed: ${e.message}`);
     }
   });
+};
+
+// Helper: sort rows by custom display order (sortOrder) with srNo fallback
+const sortRegisterRows = (rows) => {
+  return [...rows].sort((a, b) => {
+    const posA =
+      typeof a.sortOrder === 'number' && !Number.isNaN(a.sortOrder)
+        ? a.sortOrder
+        : (a.srNo ?? Number.MAX_SAFE_INTEGER);
+    const posB =
+      typeof b.sortOrder === 'number' && !Number.isNaN(b.sortOrder)
+        ? b.sortOrder
+        : (b.srNo ?? Number.MAX_SAFE_INTEGER);
+    if (posA !== posB) return posA - posB;
+    return (a.srNo || 0) - (b.srNo || 0);
+  });
+};
+
+// Helper: get next sortOrder at the end of a sheet/month/year
+const getNextSortOrder = async (registerType, year, month) => {
+  const existing = await RegisterRow.find({ registerType, year, month }).select('sortOrder srNo');
+  if (!existing.length) return 1;
+  const maxPos = existing.reduce((max, r) => {
+    const pos = typeof r.sortOrder === 'number' && !Number.isNaN(r.sortOrder) ? r.sortOrder : (r.srNo || 0);
+    return pos > max ? pos : max;
+  }, 0);
+  return maxPos + 1;
 };
 
 // Helper: get next srNo for a sheet (never reuses deleted ones)
@@ -175,6 +203,7 @@ exports.getRegisterRows = async (req, res) => {
     }
 
     let rows = await RegisterRow.find({ registerType, year, month }).sort({ srNo: 1 });
+    rows = sortRegisterRows(rows);
 
     // If no rows exist for this month, check if previous month had rows and return structure suggestions
     let templateRows = [];
@@ -185,7 +214,9 @@ exports.getRegisterRows = async (req, res) => {
         prevMonth = 12;
         prevYear = year - 1;
       }
-      const prevRows = await RegisterRow.find({ registerType, year: prevYear, month: prevMonth }).sort({ srNo: 1 });
+      const prevRows = sortRegisterRows(
+        await RegisterRow.find({ registerType, year: prevYear, month: prevMonth }).sort({ srNo: 1 })
+      );
       if (prevRows.length > 0) {
         templateRows = prevRows.map((r) => ({
           srNo: r.srNo,
@@ -236,12 +267,14 @@ exports.addRow = async (req, res) => {
     if (!targetSrNo) {
       targetSrNo = await getNextSrNo(registerType, regYear, regMonth);
     }
+    const nextSortOrder = await getNextSortOrder(registerType, regYear, regMonth);
 
     const newRow = await RegisterRow.create({
       registerType,
       year: regYear,
       month: regMonth,
       srNo: targetSrNo,
+      sortOrder: nextSortOrder,
       name: name ? name.trim() : '',
       milkType: milkType || 'G',
       rate: parseFloat(rate) || 60,
@@ -442,11 +475,13 @@ exports.bulkSaveRows = async (req, res) => {
     // ── Trigger Google Drive auto-backup (non-blocking) ──
     triggerDriveBackup(registerType, regYear, regMonth);
 
+    const sortedUpdatedRows = sortRegisterRows(updatedRows);
+
     res.json({
       success: true,
-      message: `Successfully saved ${updatedRows.length} rows and synchronized customers`,
-      count: updatedRows.length,
-      rows: updatedRows,
+      message: `Successfully saved ${sortedUpdatedRows.length} rows and synchronized customers`,
+      count: sortedUpdatedRows.length,
+      rows: sortedUpdatedRows,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -471,11 +506,13 @@ exports.exportToExcel = async (req, res) => {
       }
     }
 
-    const [allRows, sheetDoc, deletedCustomerIds] = await Promise.all([
+    const [rawRows, sheetDoc, deletedCustomerIds] = await Promise.all([
       RegisterRow.find({ registerType, year, month }).sort({ srNo: 1 }),
       MilkSheet.findOne({ sheetId: registerType }),
       Customer.find({ status: 'deleted' }).distinct('customerId'),
     ]);
+
+    const allRows = sortRegisterRows(rawRows);
 
     const deletedSet = new Set(deletedCustomerIds);
     // Exclude deleted customers from active monthly export
@@ -508,3 +545,94 @@ exports.exportToExcel = async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 };
+
+// 11. Reorder customer rows within a specific sheet/year/month (preserves srNo, identity & data)
+exports.reorderRows = async (req, res) => {
+  try {
+    const { registerType } = req.params;
+    const { year, month, orderedRowIds } = req.body;
+
+    // Enforce backend permission: staff can only reorder their allocated sheets
+    if (req.userRole === 'staff') {
+      const allocated = req.user.allocatedRegisters || [];
+      if (!allocated.includes(registerType)) {
+        return res.status(403).json({
+          success: false,
+          message: 'तुम्हाला या शीटमधील ग्राहकांचा क्रम बदलण्याची परवानगी नाही (Access denied for this sheet).',
+        });
+      }
+    }
+
+    const regYear = parseInt(year, 10);
+    const regMonth = parseInt(month, 10);
+    if (!regYear || !regMonth || regMonth < 1 || regMonth > 12) {
+      return res.status(400).json({ success: false, message: 'Valid year and month are required.' });
+    }
+
+    if (!Array.isArray(orderedRowIds) || orderedRowIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'orderedRowIds array is required.' });
+    }
+
+    // Validate all IDs are valid ObjectIds and unique
+    const normalizedIds = orderedRowIds.map((id) => String(id));
+    if (new Set(normalizedIds).size !== normalizedIds.length) {
+      return res.status(400).json({ success: false, message: 'Duplicate row IDs are not allowed.' });
+    }
+    if (normalizedIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
+      return res.status(400).json({ success: false, message: 'Invalid row ID in orderedRowIds.' });
+    }
+
+    // Fetch all rows strictly belonging to this sheet + year + month
+    const existingRows = await RegisterRow.find({
+      registerType,
+      year: regYear,
+      month: regMonth,
+    }).select('_id');
+
+    const existingIdSet = new Set(existingRows.map((r) => String(r._id)));
+    if (
+      existingRows.length !== normalizedIds.length ||
+      normalizedIds.some((id) => !existingIdSet.has(id))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Row list mismatch for this sheet and month. Please refresh and try again.',
+      });
+    }
+
+    const now = new Date();
+    const bulkOps = normalizedIds.map((id, idx) => ({
+      updateOne: {
+        filter: {
+          _id: new mongoose.Types.ObjectId(id),
+          registerType,
+          year: regYear,
+          month: regMonth,
+        },
+        update: {
+          $set: {
+            sortOrder: idx + 1,
+            updatedAt: now,
+          },
+        },
+      },
+    }));
+
+    await RegisterRow.bulkWrite(bulkOps, { ordered: true });
+
+    const updatedRows = sortRegisterRows(
+      await RegisterRow.find({ registerType, year: regYear, month: regMonth }).sort({ srNo: 1 })
+    );
+
+    res.json({
+      success: true,
+      message: 'ग्राहकांचा क्रम यशस्वीरीत्या जतन झाला (Customer row order saved).',
+      count: updatedRows.length,
+      rows: updatedRows,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.sortRegisterRows = sortRegisterRows;

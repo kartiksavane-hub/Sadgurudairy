@@ -76,11 +76,22 @@ async function syncCustomerToSheets(customer, previousSheets = []) {
         await customer.save();
       }
 
+      const existingSheetRows = await RegisterRow.find({
+        registerType: sheetId,
+        year: currentYear,
+        month: currentMonth,
+      }).select('sortOrder srNo');
+      const nextSortOrder = existingSheetRows.reduce((max, r) => {
+        const pos = typeof r.sortOrder === 'number' && !Number.isNaN(r.sortOrder) ? r.sortOrder : (r.srNo || 0);
+        return pos > max ? pos : max;
+      }, 0) + 1;
+
       await RegisterRow.create({
         registerType: sheetId,
         year: currentYear,
         month: currentMonth,
         srNo: sheetSrNo,
+        sortOrder: nextSortOrder,
         customerId: customer.customerId,
         customerRef: customer._id,
         name: customer.marathiName || customer.name,

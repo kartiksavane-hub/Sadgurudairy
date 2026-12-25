@@ -22,6 +22,9 @@ import {
   Edit2,
   Archive,
   Layers,
+  GripVertical,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 
 const monthsList = [
@@ -60,6 +63,13 @@ const ExcelRegister = () => {
   const [message, setMessage] = useState({ text: '', type: '' });
   const [searchQuery, setSearchQuery] = useState('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  // Row Reordering State (drag-and-drop + Move Up / Move Down)
+  const [reordering, setReordering] = useState(false);
+  const [draggingRowId, setDraggingRowId] = useState(null);
+  const [dragOverRowId, setDragOverRowId] = useState(null);
+  const [dragReadyRowId, setDragReadyRowId] = useState(null);
+  const [recentlyMovedRowId, setRecentlyMovedRowId] = useState(null);
 
   // Sheet Creation Modal
   const [showCreateSheetModal, setShowCreateSheetModal] = useState(false);
@@ -143,28 +153,107 @@ const ExcelRegister = () => {
 
   // Handle cell edit in table
   const handleCellChange = (rowIndex, field, value) => {
-    const updated = [...rows];
-    if (field.startsWith('bd')) {
-      const dayKey = field.slice(1); // 'bd1' -> 'd1'
-      const parsed = parseFloat(value) || 0;
-      updated[rowIndex].buffDays = {
-        ...(updated[rowIndex].buffDays || {}),
-        [dayKey]: parsed,
-      };
-    } else if (field.startsWith('d') && !field.startsWith('days') && !field.startsWith('date')) {
-      const dayKey = field; // 'd1' -> 'd1'
-      const parsed = parseFloat(value) || 0;
-      updated[rowIndex].days = {
-        ...(updated[rowIndex].days || {}),
-        [dayKey]: parsed,
-      };
-    } else if (['rate', 'buffaloRate', 'prevBalance', 'otherCharges', 'srNo'].includes(field)) {
-      updated[rowIndex][field] = parseFloat(value) || 0;
-    } else {
-      updated[rowIndex][field] = value;
-    }
-    setRows(updated);
+    setRows((prev) => {
+      const updated = [...prev];
+      const currentRow = { ...updated[rowIndex] };
+      if (field.startsWith('bd')) {
+        const dayKey = field.slice(1); // 'bd1' -> 'd1'
+        const parsed = parseFloat(value) || 0;
+        currentRow.buffDays = {
+          ...(currentRow.buffDays || {}),
+          [dayKey]: parsed,
+        };
+      } else if (field.startsWith('d') && !field.startsWith('days') && !field.startsWith('date')) {
+        const dayKey = field; // 'd1' -> 'd1'
+        const parsed = parseFloat(value) || 0;
+        currentRow.days = {
+          ...(currentRow.days || {}),
+          [dayKey]: parsed,
+        };
+      } else if (['rate', 'buffaloRate', 'prevBalance', 'otherCharges', 'srNo'].includes(field)) {
+        currentRow[field] = parseFloat(value) || 0;
+      } else {
+        currentRow[field] = value;
+      }
+      updated[rowIndex] = currentRow;
+      return updated;
+    });
     setHasUnsavedChanges(true);
+  };
+
+  // Persist customer row order for the active sheet/month/year (keeps srNo, milk data & identity intact)
+  const persistRowOrder = async (nextRows, movedRowId) => {
+    if (!activeTab || nextRows.some((r) => !r._id)) {
+      setMessage({ text: 'कृपया आधी बदल सेव्ह करा आणि पुन्हा प्रयत्न करा.', type: 'error' });
+      return;
+    }
+
+    const previousRows = rows;
+    const orderedRows = nextRows.map((r, index) => ({ ...r, sortOrder: index + 1 }));
+    setRows(orderedRows);
+    setRecentlyMovedRowId(movedRowId);
+    setReordering(true);
+
+    try {
+      const res = await api.put(`/registers/${activeTab}/reorder`, {
+        year: selectedYear,
+        month: selectedMonth,
+        orderedRowIds: orderedRows.map((r) => r._id),
+      });
+      if (res.data.success) {
+        setMessage({
+          text: res.data.message || 'ग्राहकांचा क्रम यशस्वीरीत्या जतन झाला!',
+          type: 'success',
+        });
+        setTimeout(() => {
+          setRecentlyMovedRowId((curr) => (curr === movedRowId ? null : curr));
+        }, 1600);
+      }
+    } catch (err) {
+      setRows(previousRows);
+      setRecentlyMovedRowId(null);
+      setMessage({
+        text: err.response?.data?.message || 'ग्राहकांचा क्रम बदलताना त्रुटी आली.',
+        type: 'error',
+      });
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const canReorder = !searchQuery.trim() && !loading && !reordering && rows.length > 1;
+
+  // Move Up / Move Down handler (for mobile, tablet, and desktop clicks)
+  const handleMoveRow = async (rowId, direction) => {
+    if (!canReorder || !rowId) return;
+    const currentIndex = rows.findIndex((r) => r._id === rowId);
+    if (currentIndex === -1) return;
+    const targetIndex = currentIndex + direction;
+    if (targetIndex < 0 || targetIndex >= rows.length) return;
+
+    const nextRows = [...rows];
+    const [movedItem] = nextRows.splice(currentIndex, 1);
+    nextRows.splice(targetIndex, 0, movedItem);
+    await persistRowOrder(nextRows, rowId);
+  };
+
+  // Drag-and-drop drop handler
+  const handleDropOnRow = async (targetRowId) => {
+    const sourceRowId = draggingRowId;
+    setDraggingRowId(null);
+    setDragOverRowId(null);
+    setDragReadyRowId(null);
+
+    if (!canReorder || !sourceRowId || !targetRowId || sourceRowId === targetRowId) return;
+
+    const fromIndex = rows.findIndex((r) => r._id === sourceRowId);
+    const toIndex = rows.findIndex((r) => r._id === targetRowId);
+    if (fromIndex === -1 || toIndex === -1) return;
+
+    const nextRows = [...rows];
+    const [movedItem] = nextRows.splice(fromIndex, 1);
+    nextRows.splice(toIndex, 0, movedItem);
+    await persistRowOrder(nextRows, sourceRowId);
   };
 
   // Create New Dynamic Sheet
@@ -637,6 +726,28 @@ const ExcelRegister = () => {
 
       {/* Digital Excel Spreadsheet Grid with Horizontal & Vertical Scroll */}
       <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
+        {!loading && rows.length > 1 && (
+          <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+            <div className="flex items-center gap-1.5 font-medium">
+              <GripVertical className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+              {searchQuery.trim() ? (
+                <span className="text-amber-700 font-semibold">
+                  क्रम बदलण्यासाठी कृपया सर्च बॉक्स रिकामा करा (Clear search to reorder customer rows).
+                </span>
+              ) : (
+                <span>
+                  ग्राहक क्रम बदलण्यासाठी <strong className="text-slate-800">⋮⋮ ओढा (Drag)</strong> किंवा <strong className="text-slate-800">▲ ▼ बटण</strong> वापरा — अ.क्र. व जुनी नोंदी सुरक्षित राहतात.
+                </span>
+              )}
+            </div>
+            {reordering && (
+              <span className="text-blue-600 font-bold flex items-center gap-1">
+                <RefreshCw className="w-3 h-3 animate-spin" /> क्रम जतन होत आहे...
+              </span>
+            )}
+          </div>
+        )}
+
         {loading ? (
           <div className="py-20 text-center text-slate-400">
             <RefreshCw className="w-8 h-8 animate-spin mx-auto mb-2 text-blue-600" />
@@ -658,89 +769,216 @@ const ExcelRegister = () => {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto max-h-[70vh] overflow-y-auto">
-            <table className="w-full text-xs text-left border-collapse">
-              <thead className="bg-slate-800 text-white uppercase text-[11px] font-bold tracking-wider sticky top-0 z-20">
+          <div className="overflow-x-auto max-h-[70vh] overflow-y-auto relative overscroll-x-contain">
+            <table className="w-max min-w-full text-xs text-left border-separate border-spacing-0">
+              <thead className="bg-slate-800 text-white uppercase text-[11px] font-bold tracking-wider sticky top-0 z-30">
                 <tr>
-                  <th className="py-2.5 px-2 border border-slate-700 text-center sticky left-0 bg-slate-800 z-30 w-12">
+                  <th className="py-2.5 px-1.5 border-r border-b border-slate-700 text-center sticky left-0 bg-slate-800 z-40 w-[78px] min-w-[78px] max-w-[78px] sm:w-[94px] sm:min-w-[94px] sm:max-w-[94px]">
                     अ. क्र.
                   </th>
-                  <th className="py-2.5 px-3 border border-slate-700 sticky left-12 bg-slate-800 z-30 min-w-[170px]">
+                  <th className="py-2.5 px-2.5 border-r-2 border-b border-slate-600 sticky left-[78px] sm:left-[94px] bg-slate-800 z-40 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] md:w-[220px] md:min-w-[220px] md:max-w-[220px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.25)]">
                     नाव (Customer Name)
                   </th>
-                  <th className="py-2.5 px-2 border border-slate-700 text-center min-w-[110px]">दूध प्रकार</th>
-                  <th className="py-2.5 px-2 border border-slate-700 text-center w-16">दर (₹)</th>
+                  <th className="py-2.5 px-2 border-r border-b border-slate-700 text-center min-w-[110px] bg-slate-800">दूध प्रकार</th>
+                  <th className="py-2.5 px-2 border-r border-b border-slate-700 text-center w-16 bg-slate-800">दर (₹)</th>
 
                   {/* Days 1 to 31 */}
-                  <th colSpan={31} className="py-1 px-2 border border-slate-700 text-center bg-slate-700 text-[10px]">
+                  <th colSpan={31} className="py-1 px-2 border-r border-b border-slate-700 text-center bg-slate-700 text-[10px]">
                     दैनिक दूध नोंदणी (दिवस १ ते ३१ / Days 1–31)
                   </th>
 
-                  <th className="py-2.5 px-2.5 border border-slate-700 text-right bg-emerald-900/60 min-w-[70px]">
+                  <th className="py-2.5 px-2.5 border-r border-b border-slate-700 text-right bg-emerald-900 min-w-[70px]">
                     एकूण दूध
                   </th>
-                  <th className="py-2.5 px-2.5 border border-slate-700 text-right bg-blue-900/60 min-w-[75px]">
+                  <th className="py-2.5 px-2.5 border-r border-b border-slate-700 text-right bg-blue-900 min-w-[75px]">
                     रुपये
                   </th>
-                  <th className="py-2.5 px-2 border border-slate-700 text-right min-w-[70px]">मागील बाकी</th>
-                  <th className="py-2.5 px-2 border border-slate-700 text-right min-w-[60px]">इतर</th>
-                  <th className="py-2.5 px-2.5 border border-slate-700 text-right bg-indigo-900/70 font-extrabold min-w-[85px]">
+                  <th className="py-2.5 px-2 border-r border-b border-slate-700 text-right min-w-[70px] bg-slate-800">मागील बाकी</th>
+                  <th className="py-2.5 px-2 border-r border-b border-slate-700 text-right min-w-[60px] bg-slate-800">इतर</th>
+                  <th className="py-2.5 px-2.5 border-r border-b border-slate-700 text-right bg-indigo-900 font-extrabold min-w-[85px]">
                     एकूण रुपये
                   </th>
-                  <th className="py-2.5 px-2 border border-slate-700 text-center w-10">कृती</th>
+                  <th className="py-2.5 px-2 border-b border-slate-700 text-center w-10 bg-slate-800">कृती</th>
                 </tr>
                 {/* Sub-header for day numbers 1 to 31 */}
                 <tr className="bg-slate-700 text-[9px]">
-                  <th className="border border-slate-600 sticky left-0 bg-slate-700 z-30"></th>
-                  <th className="border border-slate-600 sticky left-12 bg-slate-700 z-30"></th>
-                  <th className="border border-slate-600"></th>
-                  <th className="border border-slate-600"></th>
+                  <th className="py-1 border-r border-b border-slate-600 sticky left-0 bg-slate-700 z-40 w-[78px] min-w-[78px] max-w-[78px] sm:w-[94px] sm:min-w-[94px] sm:max-w-[94px] text-[9px] text-slate-300 font-medium text-center">
+                    क्रम / क्र.
+                  </th>
+                  <th className="py-1 border-r-2 border-b border-slate-600 sticky left-[78px] sm:left-[94px] bg-slate-700 z-40 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] md:w-[220px] md:min-w-[220px] md:max-w-[220px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.25)]"></th>
+                  <th className="border-r border-b border-slate-600 bg-slate-700"></th>
+                  <th className="border-r border-b border-slate-600 bg-slate-700"></th>
                   {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                    <th key={`day-${d}`} className="py-1 px-0.5 border border-slate-600 text-center w-8 font-mono bg-slate-800 text-slate-200">
+                    <th key={`day-${d}`} className="py-1 px-0.5 border-r border-b border-slate-600 text-center w-8 min-w-[34px] font-mono bg-slate-800 text-slate-200">
                       {d}
                     </th>
                   ))}
-                  <th className="border border-slate-600 bg-emerald-900/30"></th>
-                  <th className="border border-slate-600 bg-blue-900/30"></th>
-                  <th className="border border-slate-600"></th>
-                  <th className="border border-slate-600"></th>
-                  <th className="border border-slate-600 bg-indigo-900/30"></th>
-                  <th className="border border-slate-600"></th>
+                  <th className="border-r border-b border-slate-600 bg-emerald-950"></th>
+                  <th className="border-r border-b border-slate-600 bg-blue-950"></th>
+                  <th className="border-r border-b border-slate-600 bg-slate-700"></th>
+                  <th className="border-r border-b border-slate-600 bg-slate-700"></th>
+                  <th className="border-r border-b border-slate-600 bg-indigo-950"></th>
+                  <th className="border-b border-slate-600 bg-slate-700"></th>
                 </tr>
               </thead>
 
-              <tbody className="divide-y divide-slate-200">
+              <tbody>
                 {filteredRows.map((r, rowIndex) => {
-                  const realIndex = rows.findIndex((item) => (item._id && item._id === r._id) || item.srNo === r.srNo);
+                  const realIndex = rows.findIndex((item) =>
+                    item._id && r._id ? item._id === r._id : item.srNo === r.srNo
+                  );
                   const idx = realIndex !== -1 ? realIndex : rowIndex;
                   const totals = calculateRowTotals(r);
                   const isBoth = r.milkType === 'B';
                   const isBuffOnly = r.milkType === 'M';
-                  const isCowOnly = !isBoth && !isBuffOnly;
+                  const rowKeyId = r._id || `sr-${r.srNo}-${idx}`;
+                  const isDragging = draggingRowId && r._id && draggingRowId === r._id;
+                  const isDragOver = dragOverRowId && r._id && dragOverRowId === r._id;
+                  const isRecentlyMoved = recentlyMovedRowId && r._id && recentlyMovedRowId === r._id;
+                  const isFirstRow = idx === 0;
+                  const isLastRow = idx === rows.length - 1;
+
+                  const stickyBgClass = isDragging
+                    ? 'bg-amber-100'
+                    : isDragOver
+                    ? 'bg-blue-100'
+                    : isRecentlyMoved
+                    ? 'bg-blue-50'
+                    : 'bg-white';
+
+                  const rowTrHighlightClass = isDragging
+                    ? 'opacity-60 bg-amber-50'
+                    : isDragOver
+                    ? 'bg-blue-50 ring-2 ring-inset ring-blue-500'
+                    : isRecentlyMoved
+                    ? 'bg-blue-50'
+                    : '';
+
+                  const rowDragProps = {
+                    draggable: Boolean(canReorder && r._id && dragReadyRowId === r._id),
+                    onDragStart: (e) => {
+                      if (!canReorder || !r._id || dragReadyRowId !== r._id) {
+                        e.preventDefault();
+                        return;
+                      }
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(r._id));
+                      setDraggingRowId(r._id);
+                    },
+                    onDragOver: (e) => {
+                      if (!canReorder || !draggingRowId || !r._id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverRowId !== r._id) {
+                        setDragOverRowId(r._id);
+                      }
+                    },
+                    onDrop: (e) => {
+                      if (!canReorder || !r._id) return;
+                      e.preventDefault();
+                      handleDropOnRow(r._id);
+                    },
+                    onDragEnd: () => {
+                      setDraggingRowId(null);
+                      setDragOverRowId(null);
+                      setDragReadyRowId(null);
+                    },
+                  };
+
+                  const renderSrAndReorderCell = (isSecondLine) => (
+                    <td
+                      className={`py-1 px-1 border-r border-b border-slate-200 text-center font-bold text-slate-700 sticky left-0 z-10 w-[78px] min-w-[78px] max-w-[78px] sm:w-[94px] sm:min-w-[94px] sm:max-w-[94px] ${stickyBgClass} ${
+                        !isDragging && !isDragOver && !isRecentlyMoved
+                          ? isSecondLine || isBuffOnly
+                            ? 'group-hover:bg-purple-50'
+                            : 'group-hover:bg-amber-50'
+                          : ''
+                      }`}
+                    >
+                      {isSecondLine ? (
+                        <span className="text-slate-400 font-normal text-[11px]">↳ {r.srNo}</span>
+                      ) : (
+                        <div className="flex items-center justify-between gap-0.5">
+                          <button
+                            type="button"
+                            disabled={!canReorder}
+                            onMouseDown={() => canReorder && r._id && setDragReadyRowId(r._id)}
+                            onMouseUp={() => setDragReadyRowId(null)}
+                            onPointerDown={() => canReorder && r._id && setDragReadyRowId(r._id)}
+                            onPointerUp={() => setDragReadyRowId(null)}
+                            title={canReorder ? 'ओढून क्रम बदला (Drag to reorder)' : 'सर्च रिकामा असताना क्रम बदला'}
+                            className={`btn-compact p-0.5 rounded flex items-center justify-center ${
+                              canReorder
+                                ? 'text-slate-400 hover:text-blue-600 cursor-grab active:cursor-grabbing'
+                                : 'text-slate-200 cursor-not-allowed'
+                            }`}
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </button>
+
+                          <span className="text-[11px] sm:text-xs font-bold text-slate-700 tabular-nums px-0.5">
+                            {r.srNo}
+                          </span>
+
+                          <div className="flex flex-col gap-0.5">
+                            <button
+                              type="button"
+                              disabled={!canReorder || isFirstRow}
+                              onClick={() => handleMoveRow(r._id, -1)}
+                              title="वर न्या (Move Up)"
+                              aria-label={`Move ${r.name || r.srNo} up`}
+                              className="btn-compact w-5 h-4 flex items-center justify-center rounded border border-slate-200 bg-slate-50 text-slate-600 hover:bg-blue-600 hover:text-white hover:border-blue-600 disabled:opacity-30 disabled:hover:bg-slate-50 disabled:hover:text-slate-600 disabled:cursor-not-allowed transition-colors"
+                            >
+                              <ChevronUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canReorder || isLastRow}
+                              onClick={() => handleMoveRow(r._id, 1)}
+                              title="खाली न्या (Move Down)"
+                              aria-label={`Move ${r.name || r.srNo} down`}
+                              className="btn-compact w-5 h-4 flex items-center justify-center rounded border border-slate-200 bg-slate-50 text-slate-600 hover:bg-blue-600 hover:text-white hover:border-blue-600 disabled:opacity-30 disabled:hover:bg-slate-50 disabled:hover:text-slate-600 disabled:cursor-not-allowed transition-colors"
+                            >
+                              <ChevronDown className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </td>
+                  );
 
                   // Render row for Cow Milk
                   const renderCowRow = (isSecondLine = false) => (
-                    <tr key={`${r._id || idx}-cow`} className="hover:bg-amber-50/30 transition-colors">
-                      {/* Sr No */}
-                      <td className="py-1 px-1 border border-slate-200 text-center font-bold text-slate-700 sticky left-0 bg-white z-10">
-                        {r.srNo}
-                      </td>
+                    <tr
+                      key={`${rowKeyId}-cow`}
+                      {...rowDragProps}
+                      className={`group transition-colors ${rowTrHighlightClass || 'hover:bg-amber-50/40'}`}
+                    >
+                      {/* Sr No + Reorder */}
+                      {renderSrAndReorderCell(isSecondLine)}
 
                       {/* Name */}
-                      <td className="py-1 px-2 border border-slate-200 sticky left-12 bg-white z-10">
-                        <div className="flex items-center justify-between gap-1">
+                      <td
+                        className={`py-1 px-2 border-r-2 border-b border-slate-200 border-r-slate-300 sticky left-[78px] sm:left-[94px] z-10 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] md:w-[220px] md:min-w-[220px] md:max-w-[220px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] ${stickyBgClass} ${
+                          !isDragging && !isDragOver && !isRecentlyMoved ? 'group-hover:bg-amber-50' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 min-w-0">
                           {isAdmin ? (
                             <input
                               type="text"
                               value={r.name || ''}
+                              title={r.name || ''}
                               onChange={(e) => handleCellChange(idx, 'name', e.target.value)}
-                              className="w-full px-1.5 py-1 text-xs font-semibold text-slate-800 bg-transparent rounded focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              className="w-full min-w-0 px-1.5 py-1 text-xs font-semibold text-slate-800 bg-transparent rounded focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                             />
                           ) : (
-                            <span className="font-semibold text-slate-800">{r.name}</span>
+                            <span className="font-semibold text-slate-800 truncate" title={r.name || ''}>
+                              {r.name}
+                            </span>
                           )}
                           {isBoth && (
-                            <span className="text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded border border-amber-200 whitespace-nowrap">
+                            <span className="text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded border border-amber-200 whitespace-nowrap flex-shrink-0">
                               गाय
                             </span>
                           )}
@@ -748,7 +986,7 @@ const ExcelRegister = () => {
                       </td>
 
                       {/* Milk Type */}
-                      <td className="py-1 px-1 border border-slate-200 text-center">
+                      <td className="py-1 px-1 border-r border-b border-slate-200 text-center">
                         <select
                           value={r.milkType || 'G'}
                           onChange={(e) => handleCellChange(idx, 'milkType', e.target.value)}
@@ -761,7 +999,7 @@ const ExcelRegister = () => {
                       </td>
 
                       {/* Rate */}
-                      <td className="py-1 px-1 border border-slate-200 text-center bg-amber-50/20">
+                      <td className="py-1 px-1 border-r border-b border-slate-200 text-center bg-amber-50/20">
                         {isAdmin ? (
                           <input
                             type="number"
@@ -780,7 +1018,7 @@ const ExcelRegister = () => {
                         const dayKey = `d${d}`;
                         const val = r.days?.[dayKey] || '';
                         return (
-                          <td key={`cow-${d}`} className="py-0.5 px-0.5 border border-slate-200 text-center font-mono">
+                          <td key={`cow-${d}`} className="py-0.5 px-0.5 border-r border-b border-slate-200 text-center font-mono">
                             <input
                               type="number"
                               step="0.1"
@@ -797,17 +1035,17 @@ const ExcelRegister = () => {
                       })}
 
                       {/* Total Cow Milk */}
-                      <td className="py-1 px-2 border border-slate-200 text-right font-bold text-amber-800 bg-amber-50/50">
+                      <td className="py-1 px-2 border-r border-b border-slate-200 text-right font-bold text-amber-800 bg-amber-50/50">
                         {totals.totalCowMilk} L
                       </td>
 
                       {/* Cow Amount */}
-                      <td className="py-1 px-2 border border-slate-200 text-right font-bold text-amber-900 bg-amber-50/30">
+                      <td className="py-1 px-2 border-r border-b border-slate-200 text-right font-bold text-amber-900 bg-amber-50/30">
                         ₹{totals.cowAmount}
                       </td>
 
                       {/* Prev Balance */}
-                      <td className="py-1 px-1 border border-slate-200 text-right">
+                      <td className="py-1 px-1 border-r border-b border-slate-200 text-right">
                         {isBoth ? (
                           <span className="text-slate-400 text-[10px]">-</span>
                         ) : isAdmin ? (
@@ -823,7 +1061,7 @@ const ExcelRegister = () => {
                       </td>
 
                       {/* Other Charges */}
-                      <td className="py-1 px-1 border border-slate-200 text-right">
+                      <td className="py-1 px-1 border-r border-b border-slate-200 text-right">
                         {isBoth ? (
                           <span className="text-slate-400 text-[10px]">-</span>
                         ) : isAdmin ? (
@@ -839,17 +1077,17 @@ const ExcelRegister = () => {
                       </td>
 
                       {/* Gross Total */}
-                      <td className="py-1 px-2 border border-slate-200 text-right font-extrabold text-slate-900 bg-slate-50">
+                      <td className="py-1 px-2 border-r border-b border-slate-200 text-right font-extrabold text-slate-900 bg-slate-50">
                         ₹{isBoth ? totals.cowAmount : totals.grossTotal}
                       </td>
 
                       {/* Action */}
-                      <td className="py-1 px-1 border border-slate-200 text-center">
+                      <td className="py-1 px-1 border-b border-slate-200 text-center">
                         {!isBoth && (
                           <button
                             onClick={() => handleDeleteRow(r._id, r.srNo, r.name)}
                             title="या शीटमधून ग्राहक काढा"
-                            className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
+                            className="btn-compact p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -860,29 +1098,40 @@ const ExcelRegister = () => {
 
                   // Render row for Buffalo Milk
                   const renderBuffRow = (isSecondLine = false) => (
-                    <tr key={`${r._id || idx}-buff`} className="hover:bg-purple-50/30 transition-colors">
-                      {/* Sr No */}
-                      <td className="py-1 px-1 border border-slate-200 text-center font-bold text-slate-700 sticky left-0 bg-white z-10">
-                        {isSecondLine ? <span className="text-slate-400 font-normal">↳ {r.srNo}</span> : r.srNo}
-                      </td>
+                    <tr
+                      key={`${rowKeyId}-buff`}
+                      {...rowDragProps}
+                      className={`group transition-colors ${rowTrHighlightClass || 'hover:bg-purple-50/40'}`}
+                    >
+                      {/* Sr No + Reorder */}
+                      {renderSrAndReorderCell(isSecondLine)}
 
                       {/* Name */}
-                      <td className="py-1 px-2 border border-slate-200 sticky left-12 bg-white z-10">
-                        <div className="flex items-center justify-between gap-1">
+                      <td
+                        className={`py-1 px-2 border-r-2 border-b border-slate-200 border-r-slate-300 sticky left-[78px] sm:left-[94px] z-10 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] md:w-[220px] md:min-w-[220px] md:max-w-[220px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] ${stickyBgClass} ${
+                          !isDragging && !isDragOver && !isRecentlyMoved ? 'group-hover:bg-purple-50' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 min-w-0">
                           {isSecondLine ? (
-                            <span className="font-semibold text-slate-600 text-xs pl-2">{r.name}</span>
+                            <span className="font-semibold text-slate-600 text-xs pl-2 truncate" title={r.name || ''}>
+                              {r.name}
+                            </span>
                           ) : isAdmin ? (
                             <input
                               type="text"
                               value={r.name || ''}
+                              title={r.name || ''}
                               onChange={(e) => handleCellChange(idx, 'name', e.target.value)}
-                              className="w-full px-1.5 py-1 text-xs font-semibold text-slate-800 bg-transparent rounded focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              className="w-full min-w-0 px-1.5 py-1 text-xs font-semibold text-slate-800 bg-transparent rounded focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                             />
                           ) : (
-                            <span className="font-semibold text-slate-800">{r.name}</span>
+                            <span className="font-semibold text-slate-800 truncate" title={r.name || ''}>
+                              {r.name}
+                            </span>
                           )}
                           {isBoth && (
-                            <span className="text-[9px] bg-purple-100 text-purple-800 font-bold px-1.5 py-0.5 rounded border border-purple-200 whitespace-nowrap">
+                            <span className="text-[9px] bg-purple-100 text-purple-800 font-bold px-1.5 py-0.5 rounded border border-purple-200 whitespace-nowrap flex-shrink-0">
                               म्हैस
                             </span>
                           )}
@@ -890,7 +1139,7 @@ const ExcelRegister = () => {
                       </td>
 
                       {/* Milk Type */}
-                      <td className="py-1 px-1 border border-slate-200 text-center">
+                      <td className="py-1 px-1 border-r border-b border-slate-200 text-center">
                         {isSecondLine ? (
                           <span className="text-[11px] font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
                             म्हैस (Buff)
@@ -909,7 +1158,7 @@ const ExcelRegister = () => {
                       </td>
 
                       {/* Rate */}
-                      <td className="py-1 px-1 border border-slate-200 text-center bg-purple-50/20">
+                      <td className="py-1 px-1 border-r border-b border-slate-200 text-center bg-purple-50/20">
                         {isAdmin ? (
                           <input
                             type="number"
@@ -928,7 +1177,7 @@ const ExcelRegister = () => {
                         const dayKey = `d${d}`;
                         const val = r.buffDays?.[dayKey] || '';
                         return (
-                          <td key={`buff-${d}`} className="py-0.5 px-0.5 border border-slate-200 text-center font-mono">
+                          <td key={`buff-${d}`} className="py-0.5 px-0.5 border-r border-b border-slate-200 text-center font-mono">
                             <input
                               type="number"
                               step="0.1"
@@ -945,17 +1194,17 @@ const ExcelRegister = () => {
                       })}
 
                       {/* Total Buffalo Milk */}
-                      <td className="py-1 px-2 border border-slate-200 text-right font-bold text-purple-800 bg-purple-50/50">
+                      <td className="py-1 px-2 border-r border-b border-slate-200 text-right font-bold text-purple-800 bg-purple-50/50">
                         {totals.totalBuffMilk} L
                       </td>
 
                       {/* Buffalo Amount */}
-                      <td className="py-1 px-2 border border-slate-200 text-right font-bold text-purple-900 bg-purple-50/30">
+                      <td className="py-1 px-2 border-r border-b border-slate-200 text-right font-bold text-purple-900 bg-purple-50/30">
                         ₹{totals.buffAmount}
                       </td>
 
                       {/* Prev Balance */}
-                      <td className="py-1 px-1 border border-slate-200 text-right">
+                      <td className="py-1 px-1 border-r border-b border-slate-200 text-right">
                         {isAdmin ? (
                           <input
                             type="number"
@@ -969,7 +1218,7 @@ const ExcelRegister = () => {
                       </td>
 
                       {/* Other Charges */}
-                      <td className="py-1 px-1 border border-slate-200 text-right">
+                      <td className="py-1 px-1 border-r border-b border-slate-200 text-right">
                         {isAdmin ? (
                           <input
                             type="number"
@@ -983,16 +1232,16 @@ const ExcelRegister = () => {
                       </td>
 
                       {/* Gross Total */}
-                      <td className="py-1 px-2 border border-slate-200 text-right font-extrabold text-slate-900 bg-slate-50">
+                      <td className="py-1 px-2 border-r border-b border-slate-200 text-right font-extrabold text-slate-900 bg-slate-50">
                         ₹{isSecondLine ? (totals.buffAmount + (r.prevBalance || 0) + (r.otherCharges || 0)).toFixed(2) : totals.grossTotal}
                       </td>
 
                       {/* Action */}
-                      <td className="py-1 px-1 border border-slate-200 text-center">
+                      <td className="py-1 px-1 border-b border-slate-200 text-center">
                         <button
                           onClick={() => handleDeleteRow(r._id, r.srNo, r.name)}
                           title="या शीटमधून ग्राहक काढा"
-                          className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
+                          className="btn-compact p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1002,7 +1251,7 @@ const ExcelRegister = () => {
 
                   if (isBoth) {
                     return (
-                      <React.Fragment key={r._id || idx}>
+                      <React.Fragment key={rowKeyId}>
                         {renderCowRow(false)}
                         {renderBuffRow(true)}
                       </React.Fragment>
@@ -1018,34 +1267,36 @@ const ExcelRegister = () => {
               {/* Table Footer: Column Grand Totals */}
               <tfoot className="bg-slate-800 text-white font-bold text-[11px] sticky bottom-0 z-20">
                 <tr>
-                  <td colSpan={4} className="py-2 px-3 text-center sticky left-0 bg-slate-800 z-30">
+                  <td colSpan={2} className="py-2 px-3 text-center sticky left-0 bg-slate-800 z-30 border-t border-r-2 border-slate-600 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.25)]">
                     एकूण बेरीज (Grand Total)
                   </td>
+                  <td className="border-t border-r border-slate-700 bg-slate-800"></td>
+                  <td className="border-t border-r border-slate-700 bg-slate-800"></td>
                   {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => {
                     const dayKey = `d${d}`;
                     const dayTotal = rows.reduce((s, row) => s + (row.days?.[dayKey] || 0) + (row.buffDays?.[dayKey] || 0), 0);
                     return (
-                      <td key={`tot-${d}`} className="py-2 px-0.5 text-center font-mono text-[10px] bg-slate-900 border border-slate-700">
+                      <td key={`tot-${d}`} className="py-2 px-0.5 text-center font-mono text-[10px] bg-slate-900 border-t border-r border-slate-700">
                         {dayTotal > 0 ? dayTotal.toFixed(1) : '-'}
                       </td>
                     );
                   })}
-                  <td className="py-2 px-2 text-right bg-emerald-900 text-emerald-200 border border-slate-700 font-extrabold">
+                  <td className="py-2 px-2 text-right bg-emerald-900 text-emerald-200 border-t border-r border-slate-700 font-extrabold">
                     {grandTotalMilk.toFixed(1)} L
                   </td>
-                  <td className="py-2 px-2 text-right bg-blue-900 text-blue-200 border border-slate-700 font-extrabold">
+                  <td className="py-2 px-2 text-right bg-blue-900 text-blue-200 border-t border-r border-slate-700 font-extrabold">
                     ₹{rows.reduce((s, row) => s + calculateRowTotals(row).milkAmount, 0).toFixed(2)}
                   </td>
-                  <td className="py-2 px-1 text-right border border-slate-700 text-slate-300">
+                  <td className="py-2 px-1 text-right border-t border-r border-slate-700 text-slate-300 bg-slate-800">
                     ₹{rows.reduce((s, row) => s + (row.prevBalance || 0), 0).toFixed(2)}
                   </td>
-                  <td className="py-2 px-1 text-right border border-slate-700 text-slate-300">
+                  <td className="py-2 px-1 text-right border-t border-r border-slate-700 text-slate-300 bg-slate-800">
                     ₹{rows.reduce((s, row) => s + (row.otherCharges || 0), 0).toFixed(2)}
                   </td>
-                  <td className="py-2 px-2 text-right bg-indigo-900 text-amber-300 border border-slate-700 font-black">
+                  <td className="py-2 px-2 text-right bg-indigo-900 text-amber-300 border-t border-r border-slate-700 font-black">
                     ₹{grandTotalAmount.toFixed(2)}
                   </td>
-                  <td className="border border-slate-700"></td>
+                  <td className="border-t border-slate-700 bg-slate-800"></td>
                 </tr>
               </tfoot>
             </table>

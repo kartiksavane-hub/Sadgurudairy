@@ -51,6 +51,11 @@ button, a[role="button"], input[type="button"], input[type="submit"], input[type
   min-height: 36px;
 }
 
+/* Compact inline table action/reorder buttons (must not stretch spreadsheet rows) */
+button.btn-compact {
+  min-height: 0;
+}
+
 /* Mobile modal — full width with safe margins */
 @media (max-width: 640px) {
   /* Modals take full usable width on small screens */

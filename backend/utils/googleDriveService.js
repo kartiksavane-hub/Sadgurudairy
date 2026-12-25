@@ -187,15 +187,32 @@ const uploadToFolder = async (drive, folderId, filename, buffer) => {
   return file.data;
 };
 
+// ─── Helper: sort rows by custom sortOrder with srNo fallback ─────────────────
+const sortRowsByDisplayOrder = (rows) => {
+  return [...rows].sort((a, b) => {
+    const posA =
+      typeof a.sortOrder === 'number' && !Number.isNaN(a.sortOrder)
+        ? a.sortOrder
+        : (a.srNo ?? Number.MAX_SAFE_INTEGER);
+    const posB =
+      typeof b.sortOrder === 'number' && !Number.isNaN(b.sortOrder)
+        ? b.sortOrder
+        : (b.srNo ?? Number.MAX_SAFE_INTEGER);
+    if (posA !== posB) return posA - posB;
+    return (a.srNo || 0) - (b.srNo || 0);
+  });
+};
+
 // ─── Backup a single sheet to Drive ──────────────────────────────────────────
 const backupSheetToDrive = async (registerType, year, month) => {
   const auth = await getAuthenticatedClient();
   const drive = google.drive({ version: 'v3', auth });
 
-  const [rows, sheetDoc] = await Promise.all([
+  const [rawRows, sheetDoc] = await Promise.all([
     RegisterRow.find({ registerType, year, month }).sort({ srNo: 1 }),
     MilkSheet.findOne({ sheetId: registerType }),
   ]);
+  const rows = sortRowsByDisplayOrder(rawRows);
 
   const sheetName = sheetDoc ? sheetDoc.name.replace(/[\/\\:*?"<>|]/g, '_') : registerType;
   const folderId  = await getSheetFolderId(drive, sheetName, year, month);
@@ -245,7 +262,9 @@ const runDailyBackup = async () => {
 
   for (const sheet of sheets) {
     try {
-      const rows = await RegisterRow.find({ registerType: sheet.sheetId, year, month }).sort({ srNo: 1 });
+      const rows = sortRowsByDisplayOrder(
+        await RegisterRow.find({ registerType: sheet.sheetId, year, month }).sort({ srNo: 1 })
+      );
       const buffer = generateExcelBuffer(rows, sheet, year, month);
       const filename = `${sheet.sheetId}_${ts}.xlsx`;
       const uploaded = await uploadToFolder(drive, dailyFolderId, filename, buffer);

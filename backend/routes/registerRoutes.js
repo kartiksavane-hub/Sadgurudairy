@@ -15,6 +15,7 @@ router.get('/:registerType/export', protect, adminOrStaff, rc.exportToExcel);
 router.post('/:registerType/rows', protect, adminOrStaff, rc.addRow);
 router.put('/rows/:id', protect, adminOrStaff, rc.updateRow);
 router.delete('/rows/:id', protect, adminOrStaff, rc.deleteRow);
+router.put('/:registerType/reorder', protect, adminOrStaff, rc.reorderRows);
 router.post('/:registerType/bulk-save', protect, adminOrStaff, rc.bulkSaveRows);
 
 module.exports = router;

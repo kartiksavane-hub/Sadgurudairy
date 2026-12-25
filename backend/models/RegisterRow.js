@@ -11,6 +11,8 @@ const registerRowSchema = new mongoose.Schema({
   month: { type: Number, required: true, min: 1, max: 12 },
   year: { type: Number, required: true },
   srNo: { type: Number, required: true },
+  // Display row order within a specific sheet/month/year (independent of permanent srNo)
+  sortOrder: { type: Number, default: null },
   name: { type: String, default: '' },
   // milkType: 'G' = Cow (गाय), 'M' = Buffalo (म्हैस), 'B' = Both (दोन्ही)
   milkType: { type: String, default: 'G', enum: ['G', 'M', 'B'] },
@@ -61,5 +63,6 @@ const registerRowSchema = new mongoose.Schema({
 });
 
 registerRowSchema.index({ registerType: 1, year: 1, month: 1, srNo: 1 }, { unique: true });
+registerRowSchema.index({ registerType: 1, year: 1, month: 1, sortOrder: 1 });
 
 module.exports = mongoose.model('RegisterRow', registerRowSchema);
